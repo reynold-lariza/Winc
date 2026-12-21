@@ -19,6 +19,7 @@ const NOTIFY_TAIL: usize = 4096;
 const FAILURE_LINES: usize = 3;
 
 pub(in crate::app) enum Destination {
+    Integration,
     Notify {
         /// 成功的通知中是否带命令标题。
         title: bool,
@@ -213,6 +214,7 @@ impl Destination {
             }))
         };
         Ok(match output {
+            CommandOutput::Integration => Self::Integration,
             CommandOutput::Notify => Self::Notify { title: true },
             CommandOutput::NotifyPlain => Self::Notify { title: false },
             // 命令不是从当前的文本编辑区启动时，输出改用通知显示。
@@ -248,6 +250,7 @@ impl Destination {
     /// 返回命令结束后要用到的标准输出：通知和卡片只显示末尾，打开文件不用输出，其余用全部内容。
     pub(in crate::app) fn kept(&self) -> Kept {
         match self {
+            Self::Integration => Kept::Nothing,
             Self::Notify { .. } | Self::Popup(_) => Kept::Tail(NOTIFY_TAIL),
             Self::Open { .. } => Kept::Nothing,
             Self::Edit(_) | Self::NewDocument(_) | Self::Clipboard | Self::OpenFolder(_) => {
@@ -260,6 +263,7 @@ impl Destination {
     /// `mask` 是要遮盖的机密值。
     fn finish(self, text: String, cut: bool, mask: &[String]) -> Effect {
         match self {
+            Self::Integration => Effect::None,
             Self::Notify { title } => {
                 let mut output = text.trim().to_owned();
                 super::secrets::mask(&mut output, mask, cut);

@@ -155,6 +155,9 @@ impl App {
         let Some((rect, url, ..)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
+        if self.open_integration_link(&url) {
+            return;
+        }
         if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CODE_LANGUAGE) {
             // 代码块的语言按钮：弹出与状态栏相同的语言菜单，作用于按钮所在的代码块。
             if let Ok(at) = at.parse() {

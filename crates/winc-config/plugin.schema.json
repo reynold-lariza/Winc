@@ -1038,6 +1038,7 @@
         {
           "description": "Target of the output.",
           "enum": [
+            "integration",
             "notify",
             "replaceSelection",
             "replaceSelectionAndKeep",
@@ -1058,6 +1059,7 @@
             "to": {
               "description": "Target of the output.",
               "enum": [
+                "integration",
                 "notify",
                 "replaceSelection",
                 "replaceSelectionAndKeep",

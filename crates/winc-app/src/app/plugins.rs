@@ -29,6 +29,7 @@ mod grants;
 pub(in crate::app) mod hidden;
 pub(crate) mod inputs;
 mod install;
+pub(crate) mod integration;
 mod interface;
 mod key_rows;
 mod locales;
@@ -43,6 +44,7 @@ mod registry;
 /// 插件命令运行记录与机密缓存（独立于插件模块开关存续）。
 #[derive(Default)]
 pub(crate) struct PluginRuntime {
+    pub(crate) integrations: integration::Integrations,
     /// 保存与命令触发的插件运行记录。
     pub(crate) command_runs: save_commands::SaveCommands,
     /// 插件机密设置是否已保存的缓存。
@@ -769,6 +771,7 @@ impl App {
             self.settings.plugin_md_layout = None;
             self.sync_plugin_page();
         }
+        self.reconcile_integrations();
         let selected = self.settings.selected;
         let missing = match selected {
             Setting::Plugin(index) => index >= self.settings.listed.plugins,

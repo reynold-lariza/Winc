@@ -378,6 +378,9 @@ impl App {
         mut command: BackgroundCommand,
     ) -> bool {
         let wake = self.link.proxy.clone();
+        if matches!(command.destination, Destination::Integration) {
+            return self.run_integration(entry, command);
+        }
         if wake.is_none() && !cfg!(test) {
             return false;
         }

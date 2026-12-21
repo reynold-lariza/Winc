@@ -1,5 +1,16 @@
 use super::*;
 
+#[cfg(unix)]
+impl App {
+    /// Mark a test connection without launching SSH.
+    pub(in crate::app) fn begin_connection_for_test(&mut self) -> remote::Abort {
+        let abort = remote::Abort::default();
+        self.remote.abort = Some(abort.clone());
+        self.remote.connecting = Target::new("devbox");
+        abort
+    }
+}
+
 #[test]
 fn ssh_warnings_take_precedence_over_the_final_authentication_error() {
     let denied = "user@host: Permission denied (publickey).";

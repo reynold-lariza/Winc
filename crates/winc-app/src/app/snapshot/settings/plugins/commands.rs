@@ -49,6 +49,50 @@ fn finish(app: &mut App, stdout: &str) {
     app.finish_background_plugin_command(done);
 }
 
+#[cfg(unix)]
+#[test]
+fn native_integration_reuses_its_tab_and_stops_when_disabled() {
+    let dir = search_folder("native-integration");
+    let mut app = app_with(&dir, false);
+    let script = r##"while IFS= read -r message; do printf '%s\n' '{"type":"view","markdown":"# Integration fixture\n\n[Ping](winc-integration:commands/ping)"}'; done"##;
+    let commands = Json::Array(vec![Json::object([
+        ("id", Json::String("open".into())),
+        ("title", Json::String("Integration fixture".into())),
+        ("command", Json::String("/bin/sh".into())),
+        (
+            "args",
+            Json::Array(vec![Json::String("-c".into()), Json::String(script.into())]),
+        ),
+        ("shell", Json::Bool(false)),
+        ("in", Json::String("background".into())),
+        ("output", Json::String("integration".into())),
+    ])])
+    .compact();
+    enable(&mut app, &dir, &commands);
+    assert!(app.run_plugin_command(0));
+    let document = app.editor.active().unwrap().id;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        app.poll_integration("commands");
+        if matches!(&app.editor.active().unwrap().reading, Some(winc_editor::Reading::Ready(text)) if text.contains("Integration fixture"))
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.editor.active().unwrap().reading.is_some());
+    assert!(app.open_integration_link("winc-integration:commands/ping"));
+    assert!(app.run_plugin_command(0));
+    assert_eq!(app.editor.active().unwrap().id, document);
+    app.config.plugins_active.insert("commands".into(), false);
+    app.refresh_plugins();
+    assert!(app.open_integration_link("winc-integration:commands/ping"));
+    app.close_documents(&[document]);
+    assert!(app.editor.document(document).is_none());
+    delete_for_test(&dir).unwrap();
+}
+
 #[test]
 fn replace_selection_is_one_undo_step_and_drops_output_when_the_document_changes() {
     let dir = search_folder("plugin-replace-selection");

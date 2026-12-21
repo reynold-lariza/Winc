@@ -249,6 +249,12 @@ pub enum UserEvent {
     PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 后台插件命令运行途中有了待写入输出记录的行。
     PluginCommandOutput,
+    /// A persistent plugin has native view updates waiting.
+    Integration(String),
+    /// A user confirmed an integration action.
+    IntegrationAction(String, String),
+    /// A user approved a validated group of integration editor edits.
+    IntegrationApply(String, u64),
     /// 凭据线程已完成插件机密设置的读写。
     PluginSecrets(Box<plugins::secrets::SecretsDone>),
     /// 项目根目录的名称表已读出。

@@ -143,6 +143,7 @@ impl App {
         self.prepare_combined();
         // 插件按钮已按当前标签排好，插件设置页「按钮与命令」一组随之更新。
         self.refresh_plugin_shown();
+        self.reconcile_integrations();
     }
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。

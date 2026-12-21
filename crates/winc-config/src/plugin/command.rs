@@ -67,6 +67,8 @@ pub enum CommandStdin {
 /// 插件命令成功退出后标准输出的去向。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum CommandOutput {
+    /// A persistent native integration tab, using the fork's JSONL service protocol.
+    Integration,
     /// 显示通知。
     #[default]
     Notify,
@@ -372,6 +374,7 @@ impl Command {
     /// 返回输出去向在清单中的写法。
     fn output_name(&self) -> String {
         let name = match self.output {
+            CommandOutput::Integration => "integration",
             CommandOutput::Notify | CommandOutput::NotifyPlain => "notify",
             CommandOutput::Popup => "popup",
             CommandOutput::ReplaceSelection => "replaceSelection",
@@ -465,6 +468,7 @@ impl CommandOutput {
             _ => return Err(Reason::Type(Expected::StringOrObject).into()),
         };
         Ok(match target {
+            "integration" => Self::Integration,
             "notify" => match optional_bool(value, "title")? {
                 Some(false) => Self::NotifyPlain,
                 _ => Self::Notify,

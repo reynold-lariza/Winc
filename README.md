@@ -4,6 +4,10 @@
 
 <h1 align="center">Winc</h1>
 
+This fork adds the native integration host used by
+[Gitea Workspace and ChatGPT Coding Assistant](https://github.com/reynold-lariza/winc-plugins).
+See [integration support](INTEGRATIONS.md) for build requirements and the protocol boundary.
+
 <p align="center">
   A lighter, faster, more comfortable desktop editor.
 </p>

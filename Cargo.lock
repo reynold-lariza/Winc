@@ -3390,6 +3390,7 @@ dependencies = [
  "winc-keymap",
  "winc-layout",
  "winc-lsp",
+ "winc-plugin-host",
  "winc-preview",
  "winc-pty",
  "winc-search",
@@ -3510,6 +3511,13 @@ dependencies = [
  "notify",
  "ropey",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "winc-plugin-host"
+version = "0.0.0"
+dependencies = [
+ "winc-config",
 ]
 
 [[package]]

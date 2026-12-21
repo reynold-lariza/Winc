@@ -427,6 +427,7 @@ impl App {
         title: &str,
         value: String,
     ) {
+        self.stop_integration(plugin);
         self.plugin_runtime.secrets.mark(plugin, key, true);
         let (plugin, key, title) = (plugin.to_owned(), key.to_owned(), title.to_owned());
         self.credential_task(move || {
@@ -447,6 +448,7 @@ impl App {
         if keys.is_empty() {
             return;
         }
+        self.stop_integration(plugin);
         for key in &keys {
             self.plugin_runtime.secrets.mark(plugin, key, false);
         }
@@ -467,6 +469,7 @@ impl App {
 
     /// 插件 `plugin` 已被移除或换了来源：在后台删除它保存的全部机密设置，包括清单中已不再声明的。
     pub(in crate::app) fn forget_all_plugin_secrets(&mut self, plugin: &str) {
+        self.stop_integration(plugin);
         self.plugin_runtime.secrets.stored.remove(plugin);
         let plugin = plugin.to_owned();
         self.credential_task(move || {
@@ -494,6 +497,7 @@ impl App {
             .cloned()
             .collect();
         for plugin in plugins {
+            self.stop_integration(&plugin);
             self.list_plugin_secrets(plugin);
         }
         if self.plugin_runtime.secrets.restart_github_lookup() {

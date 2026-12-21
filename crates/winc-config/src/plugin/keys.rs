@@ -173,6 +173,7 @@ pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "title"];
 
 /// 命令输出的去向。
 pub const OUTPUT_TARGETS: &[&str] = &[
+    "integration",
     "notify",
     "replaceSelection",
     "replaceSelectionAndKeep",

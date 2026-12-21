@@ -41,6 +41,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "winc-keymap",
             "winc-layout",
             "winc-lsp",
+            "winc-plugin-host",
             "winc-preview",
             "winc-pty",
             "winc-search",
@@ -106,6 +107,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("winc-vim", &["winc-core"]),
     ("winc-pty", &["winc-emoji", "winc-version"]),
     ("winc-core", &["winc-emoji"]),
+    ("winc-plugin-host", &["winc-config"]),
     ("winc-search", &["winc-backend", "winc-core"]),
     (
         "winc-server",

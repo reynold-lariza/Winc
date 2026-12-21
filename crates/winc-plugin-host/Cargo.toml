@@ -1,0 +1,15 @@
+[package]
+name = "winc-plugin-host"
+description = "Bounded, private stdio transport for persistent plugin integrations."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-config.workspace = true
+
+[lints]
+workspace = true
