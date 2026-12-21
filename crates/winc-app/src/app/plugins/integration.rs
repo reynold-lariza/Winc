@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cpui_render::Rect;
 use winc_config::Json;
 use winc_editor::{DocumentId, Reading};
 use winc_plugin_host::{Event, Session};
@@ -13,6 +14,7 @@ use crate::app::terminal::run::{RunEntry, background_process};
 use crate::app::{App, Focus, NoticeKind, UserEvent};
 
 mod composer;
+mod dock;
 mod proposal;
 pub(crate) use composer::{AssistantAction, AssistantLayout};
 use proposal::Proposal;
@@ -22,6 +24,8 @@ static PROPOSAL_REVISION: AtomicU64 = AtomicU64::new(1);
 #[derive(Default)]
 pub(crate) struct Integrations {
     sessions: BTreeMap<String, Integration>,
+    dock: Option<String>,
+    area: Rect,
 }
 
 struct Integration {
@@ -34,6 +38,17 @@ struct Integration {
     proposal_revision: u64,
     settings: Option<BTreeMap<String, Json>>,
     assistant: Option<composer::Composer>,
+}
+
+impl Integration {
+    fn update_reading(&mut self, editor: &mut winc_editor::Editor, markdown: String) {
+        let reading = Reading::Ready(markdown.into());
+        if let Some(chat) = &mut self.assistant {
+            chat.set_reading(reading);
+        } else {
+            editor.update_reading(self.document, reading);
+        }
+    }
 }
 
 fn text(value: impl Into<String>) -> Json {
@@ -55,7 +70,8 @@ impl App {
                 enabled.contains(plugin)
                     && session.root.as_deref() == root
                     && session.settings.as_ref() == self.config.plugins_settings.get(plugin)
-                    && self.editor.document(session.document).is_some()
+                    && (session.assistant.is_some()
+                        || self.editor.document(session.document).is_some())
             });
     }
 
@@ -144,7 +160,8 @@ impl App {
             .is_some_and(|session| {
                 session.root == root
                     && session.process.is_running()
-                    && self.editor.document(session.document).is_some()
+                    && (session.assistant.is_some()
+                        || self.editor.document(session.document).is_some())
             });
         if !usable {
             self.plugin_runtime.integrations.sessions.remove(&plugin_id);
@@ -166,26 +183,12 @@ impl App {
                     return false;
                 }
             };
-            let title: &str = if assistant {
-                &plugin.source
+            let document = if assistant {
+                self.editor.allocate_id()
             } else {
-                &plugin_id
+                let index = self.editor.show_reading(&plugin_id, Reading::Loading);
+                self.editor.documents[index].id
             };
-            let mut document = None;
-            let mut open = |app: &mut Self| {
-                let index = app.editor.show_reading(title, Reading::Loading);
-                document = Some(app.editor.documents[index].id);
-            };
-            if assistant {
-                let had_split = self.editor.panes.is_split();
-                self.in_side_pane(open);
-                if !had_split && let Some(share) = self.editor.panes.tree.share_mut(0) {
-                    *share = 0.58;
-                }
-            } else {
-                open(self);
-            }
-            let document = document.unwrap();
             self.plugin_runtime.integrations.sessions.insert(
                 plugin_id.clone(),
                 Integration {
@@ -197,7 +200,7 @@ impl App {
                     proposal: None,
                     proposal_revision: 0,
                     settings: self.config.plugins_settings.get(&plugin_id).cloned(),
-                    assistant: assistant.then(composer::Composer::new),
+                    assistant: assistant.then(|| composer::Composer::new(document)),
                 },
             );
         }
@@ -236,7 +239,12 @@ impl App {
                 String::from_utf8_lossy(&command.input).into_owned(),
             );
         }
-        self.show_integration_document(document, assistant);
+        if assistant {
+            self.plugin_runtime.integrations.dock = Some(plugin_id);
+            self.set_focus(Focus::IntegrationComposer);
+        } else if let Some(index) = self.editor.index_of(document) {
+            self.activate_tab(index);
+        }
         self.relayout();
         self.request_redraw();
         true
@@ -287,17 +295,15 @@ impl App {
         let Some(session) = self.plugin_runtime.integrations.sessions.get_mut(plugin) else {
             return;
         };
-        if self.editor.document(session.document).is_none() {
+        if session.assistant.is_none() && self.editor.document(session.document).is_none() {
             self.plugin_runtime.integrations.sessions.remove(plugin);
             return;
         }
         let mut changed = false;
-        let active = self
-            .editor
-            .active()
-            .is_some_and(|doc| doc.id == session.document);
-        let near_end =
-            !active || self.preview.markdown.max_scroll() - self.preview.markdown.scroll() < 72.0;
+        let near_end = session
+            .assistant
+            .as_ref()
+            .is_none_or(|chat| chat.near_end());
         while let Some(event) = session.process.poll() {
             match event {
                 Event::Message(message) => {
@@ -374,8 +380,7 @@ impl App {
                 .as_ref()
                 .is_none_or(|chat| !chat.reviewing)
             {
-                self.editor
-                    .update_reading(session.document, Reading::Ready(markdown.into()));
+                session.update_reading(&mut self.editor, markdown);
             }
             self.relayout();
             self.request_redraw();
@@ -383,6 +388,14 @@ impl App {
     }
 
     pub(in crate::app) fn open_integration_link(&mut self, url: &str) -> bool {
+        self.route_integration_link(url, false)
+    }
+
+    fn open_assistant_link(&mut self, url: &str) -> bool {
+        self.route_integration_link(url, true)
+    }
+
+    fn route_integration_link(&mut self, url: &str, from_dock: bool) -> bool {
         let Some(rest) = url.strip_prefix("winc-integration:") else {
             return false;
         };
@@ -392,47 +405,39 @@ impl App {
         let Some(session) = self.plugin_runtime.integrations.sessions.get(plugin) else {
             return true;
         };
-        if self
-            .editor
-            .active()
-            .is_none_or(|document| document.id != session.document)
-        {
+        let authorized = if session.assistant.is_some() {
+            from_dock && self.plugin_runtime.integrations.dock.as_deref() == Some(plugin)
+        } else {
+            self.editor
+                .active()
+                .is_some_and(|doc| doc.id == session.document)
+        };
+        if !authorized {
             return true;
         }
-        if action == "host-review" {
-            if let Some(proposal) = &session.proposal {
-                let markdown = proposal.markdown(session.assistant.is_none().then_some(plugin));
-                self.editor
-                    .update_reading(session.document, Reading::Ready(markdown.into()));
-                if let Some(chat) = self
-                    .plugin_runtime
-                    .integrations
-                    .sessions
-                    .get_mut(plugin)
-                    .and_then(|session| session.assistant.as_mut())
-                {
-                    chat.reviewing = true;
-                    chat.scroll = Some(false);
-                }
-                self.set_focus(Focus::Editor);
-                self.relayout();
-                self.request_redraw();
+        if action == "host-review" || action == "host-back" {
+            let reviewing = action == "host-review";
+            let session = self
+                .plugin_runtime
+                .integrations
+                .sessions
+                .get_mut(plugin)
+                .unwrap();
+            let markdown = if reviewing {
+                let Some(proposal) = &session.proposal else {
+                    return true;
+                };
+                proposal.markdown(session.assistant.is_none().then_some(plugin))
+            } else {
+                session.markdown.clone()
+            };
+            session.update_reading(&mut self.editor, markdown);
+            if let Some(chat) = &mut session.assistant {
+                chat.reviewing = reviewing;
+                chat.scroll = Some(!reviewing);
             }
-            return true;
-        }
-        if action == "host-back" {
-            if let Some(session) = self.plugin_runtime.integrations.sessions.get_mut(plugin) {
-                if let Some(chat) = &mut session.assistant {
-                    chat.reviewing = false;
-                    chat.scroll = Some(true);
-                }
-                self.editor.update_reading(
-                    session.document,
-                    Reading::Ready(session.markdown.clone().into()),
-                );
-                self.relayout();
-                self.request_redraw();
-            }
+            self.relayout();
+            self.request_redraw();
             return true;
         }
         if action == "host-apply" {

@@ -247,13 +247,10 @@ impl App {
             Focus::Results => self.on_key_results(event),
             Focus::CommitMessage => self.on_key_commit_message(event, &base, cmd),
             Focus::IntegrationComposer => match &event.logical_key {
+                key if !cmd && self.assistant_key(key, self.pointer.modifiers.shift_key()) => {}
                 Key::Named(NamedKey::Enter) if self.pointer.modifiers.shift_key() => {
                     self.edit_field(|field| field.insert("\n"))
                 }
-                Key::Named(NamedKey::Enter) => {
-                    self.assistant_action(crate::app::plugins::integration::AssistantAction::Send)
-                }
-                Key::Named(NamedKey::Escape) => self.set_focus(Focus::Editor),
                 key @ Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if !cmd => {
                     let shift = self.pointer.modifiers.shift_key();
                     if let Some(field) = self.assistant_field() {

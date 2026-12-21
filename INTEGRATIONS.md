@@ -10,9 +10,8 @@ with `https://github.com/reynold-lariza/winc-plugins.git`, a plugin folder, or a
 Both plugins need Python 3.10 or later. The assistant uses the official Codex CLI and was tested
 against app-server version `0.179.0`.
 
-Open a local project and click **ChatGPT** in the Winc toolbar. The conversation pane opens beside the
-source. Use the composer to ask about code or request changes with **Edit**. Add a selection from the
-editor's context menu, then send it with your draft. **Review** opens a diff. After you confirm
+Open a local project and click **ChatGPT** in the Winc toolbar. The conversation opens in an independent right dock, beside the source. Use the composer to ask about code or request changes with **Edit**. Add a selection from the
+editor's context menu, then send it with your draft. **Model**, **Reasoning**, and **Options** control the next turn. Type `/` for the command menu. **Review** opens a diff. After you confirm
 **Apply**, Winc makes undoable changes to unsaved buffers.
 
 Winc's `output: integration` target starts a bounded JSONL session through `winc-plugin-host`.

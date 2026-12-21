@@ -4,7 +4,21 @@ use super::*;
 use crate::app::Focus;
 use crate::app::plugins::integration::{AssistantAction, AssistantLayout};
 
-pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &AssistantLayout) {
+pub(super) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(layout) = app.assistant_layout() else {
+        return;
+    };
+    app.with_assistant_preview(|app| {
+        app.poll_markdown();
+        app.advance_markdown();
+        frame.within(layout.transcript, |frame| {
+            super::preview::markdown::draw(app, frame, layout.transcript);
+        });
+    });
+    draw(app, frame, &layout);
+}
+
+fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &AssistantLayout) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let Some((status, attachment, signed_in, busy)) = app.assistant_text() else {
@@ -14,13 +28,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &AssistantLayou
     let attachment = attachment.map(str::to_owned);
     let header = layout.header;
     let footer = layout.footer;
+    frame.rect(
+        Rect::new(header.x - 1.0, header.y, 1.0, footer.bottom() - header.y),
+        p.separator,
+    );
     frame.surface(header, p.editor_bg);
     frame.surface(footer, p.editor_bg);
     for y in [header.bottom() - 1.0, footer.y] {
         frame.rect(Rect::new(header.x, y, header.w, 1.0), p.text.alpha(0.14));
     }
-    if header.w >= 270.0 {
-        let title = Rect::new(header.x + 12.0, header.y, header.w - 191.0, header.h);
+    if header.w >= 278.0 {
+        let title = Rect::new(header.x + 12.0, header.y, header.w - 205.0, header.h);
         ui_text(frame, app, title.x, title, "ChatGPT", p.text, title);
     }
     let line = Rect::new(footer.x + 13.0, footer.y + 5.0, footer.w - 93.0, 23.0);
@@ -87,12 +105,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &AssistantLayou
             app.ime.cursor = Some(caret);
         }
     }
+    let options = app.assistant_options();
     for &(action, rect, label) in &layout.controls {
+        let label = match (action, options) {
+            (AssistantAction::Model, Some((model, _))) => model,
+            (AssistantAction::Effort, Some((_, effort))) => effort,
+            _ => label,
+        };
         let primary = matches!(
             action,
             AssistantAction::Send | AssistantAction::Review | AssistantAction::Apply
         );
-        let bg = if primary {
+        let (x, y) = app.mouse();
+        let bg = if rect.contains(x, y) {
+            p.hover
+        } else if primary {
             p.accent.alpha(0.18)
         } else {
             p.text.alpha(0.065)
@@ -108,6 +135,41 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &AssistantLayou
             label,
             color,
             rect,
+        );
+    }
+
+    for row in &layout.menu {
+        frame.rect_clipped(
+            row.rect,
+            3.0,
+            if row.selected { p.hover } else { p.group_bg },
+            row.rect,
+        );
+        let name_width = 92.0_f32.min(row.rect.w * 0.48);
+        let name = Rect::new(row.rect.x + 8.0, row.rect.y, name_width, row.rect.h);
+        ui_text(
+            frame,
+            app,
+            name.x,
+            name,
+            &format!("/{}", row.name),
+            p.accent,
+            name,
+        );
+        let details = Rect::new(
+            name.right() + 4.0,
+            name.y,
+            (row.rect.right() - name.right() - 9.0).max(0.0),
+            name.h,
+        );
+        ui_text_small(
+            frame,
+            app,
+            details.x,
+            details,
+            &row.description,
+            p.text_muted,
+            details,
         );
     }
 }

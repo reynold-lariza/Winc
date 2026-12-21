@@ -10,6 +10,7 @@ impl App {
     ///
     /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。
     pub(crate) fn relayout(&mut self) {
+        self.reconcile_integrations();
         if self.snippet.is_some() {
             self.sync_snippet();
         }
@@ -82,6 +83,7 @@ impl App {
         self.place_terminal();
         self.place_docked_outline();
         self.place_window_controls();
+        self.place_assistant_dock();
         self.place_panes();
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
@@ -143,7 +145,6 @@ impl App {
         self.prepare_combined();
         // 插件按钮已按当前标签排好，插件设置页「按钮与命令」一组随之更新。
         self.refresh_plugin_shown();
-        self.reconcile_integrations();
     }
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。

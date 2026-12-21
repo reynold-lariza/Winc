@@ -23,6 +23,12 @@ impl App {
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
         let moved = self.pointer.mouse != (x, y);
+        let dock = self.assistant_area();
+        if moved
+            && (dock.contains(x, y) || dock.contains(self.pointer.mouse.0, self.pointer.mouse.1))
+        {
+            self.request_redraw();
+        }
         if self.drag_color_picker(x, y) {
             self.pointer.mouse = (x, y);
             return;

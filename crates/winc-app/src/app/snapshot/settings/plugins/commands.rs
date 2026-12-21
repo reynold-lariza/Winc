@@ -95,12 +95,14 @@ fn native_integration_reuses_its_tab_and_stops_when_disabled() {
 
 #[cfg(unix)]
 #[test]
-fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
+fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
     use crate::app::plugins::integration::AssistantAction;
     let dir = search_folder("assistant-workflow");
     let path = dir.join("invoice.py");
     winc_backend::fs::write(&path, "def invoice_total(items):\n    return sum(items)\n").unwrap();
     let mut app = app_with(&path, false);
+    app.split_editor(winc_editor::panes::Axis::Column);
+    let original_panes = app.editor.panes.tree.panes();
     let root = app.editor.root().unwrap().to_string_lossy();
     let view = |markdown: &str, status: &str| {
         Json::object([
@@ -113,6 +115,18 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
                     ("busy", Json::Bool(false)),
                     ("status", Json::String(status.into())),
                     ("follow", Json::Bool(true)),
+                    ("model", Json::String("Fixture model".into())),
+                    ("effort", Json::String("High".into())),
+                    (
+                        "commands",
+                        Json::Array(vec![Json::object([
+                            ("name", Json::String("status".into())),
+                            (
+                                "description",
+                                Json::String("Show current session details".into()),
+                            ),
+                        ])]),
+                    ),
                 ]),
             ),
         ])
@@ -126,6 +140,7 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
         "**You**\n\nWhat does this function return?\n\n**Assistant**\n\nIt adds the item amounts and returns their total. An empty list returns zero.",
         "Ready",
     );
+    let status = view("## Session status\n\nReasoning effort: high", "Ready");
     let changes = view(
         "**Assistant**\n\nI prepared a type annotation for the return value. Review the change before applying it.",
         "Changes ready",
@@ -153,6 +168,7 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
     .compact();
     let script = format!(
         "while IFS= read -r message; do case \"$message\" in \
+         *'\"action\":\"slash\"'*'\"PLUGIN_PROMPT\":\"/status\"'*) printf '%s\\n' '{status}';; \
          *'What does this function return?'*'def invoice_total'*) printf '%s\\n' '{answer}';; \
          *'Add an integer return type'*) printf '%s\\n' '{proposal}' '{changes}';; \
          *'\"action\":\"applied\"'*) printf '%s\\n' '{changes}';; \
@@ -198,7 +214,9 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             app.poll_integration("commands");
-            if matches!(&app.editor.active().unwrap().reading, Some(winc_editor::Reading::Ready(text)) if text.contains(expected))
+            if app
+                .assistant_reading()
+                .is_some_and(|text| text.contains(expected))
             {
                 break;
             }
@@ -211,24 +229,39 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
     };
     let paint_transcript = |app: &mut App| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !app.markdown_current() {
-            app.advance_previews();
+        while !app.assistant_markdown_current() {
+            paint(app);
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         paint(app);
     };
     wait(&mut app, "What are you working on?");
-    let assistant = app.editor.active().unwrap().id;
-    assert_ne!(app.editor.panes.focused, source_pane);
-    assert_eq!(app.editor.pane_tabs(source_pane).1, Some(source));
+    assert_eq!(app.editor.panes.focused, source_pane);
+    assert_eq!(app.editor.panes.tree.panes(), original_panes);
+    assert_eq!(app.editor.pane_tabs(source_pane).0, vec![source]);
+    assert_eq!(app.editor.active().unwrap().id, source);
+    assert!(app.assistant_area().x >= app.layout.editor.right());
     paint_transcript(&mut app);
-    shoot_if_asked(&mut app, "assistant-ready");
-    app.focus_pane(source_pane);
+    shoot_if_asked(&mut app, "dock-ready");
+    app.assistant_field().unwrap().set_text("/sta");
+    let popup = app.assistant_layout().unwrap().menu;
+    assert_eq!(popup[0].name, "status");
+    shoot_if_asked(&mut app, "dock-slash");
+    use winit::keyboard::{Key, NamedKey};
+    assert!(app.assistant_key(&Key::Named(NamedKey::Tab), false));
+    assert_eq!(app.assistant_field().unwrap().text(), "/status ");
+    assert!(app.assistant_key(&Key::Named(NamedKey::Enter), false));
+    wait(&mut app, "Session status");
+    assert_eq!(app.assistant_options(), Some(("Fixture model", "High")));
+    app.unsplit_editor();
+    assert_eq!(app.editor.tabs().len(), 1);
+    assert_eq!(app.editor.active().unwrap().id, source);
+    assert!(app.assistant_area().w > 0.0);
     app.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, 24);
     assert!(app.run_plugin_command(1));
     wait(&mut app, "What are you working on?");
-    assert_eq!(app.editor.active().unwrap().id, assistant);
+    assert_eq!(app.editor.active().unwrap().id, source);
     assert_eq!(app.assistant_text().unwrap().1, Some("invoice.py"));
     app.assistant_field()
         .unwrap()
@@ -246,7 +279,7 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
     press(&mut app, AssistantAction::Send);
     wait(&mut app, "An empty list returns zero.");
     paint_transcript(&mut app);
-    shoot_if_asked(&mut app, "assistant-answer");
+    shoot_if_asked(&mut app, "dock-answer");
     press(&mut app, AssistantAction::Mode);
     app.assistant_field()
         .unwrap()
@@ -255,11 +288,12 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
     wait(&mut app, "I prepared a type annotation");
     press(&mut app, AssistantAction::Review);
     paint_transcript(&mut app);
-    shoot_if_asked(&mut app, "assistant-review");
-    assert!(matches!(
-        &app.editor.active().unwrap().reading,
-        Some(winc_editor::Reading::Ready(text)) if text.contains("+def invoice_total(items) -> int:")
-    ));
+    shoot_if_asked(&mut app, "dock-review");
+    assert!(
+        app.assistant_reading()
+            .unwrap()
+            .contains("+def invoice_total(items) -> int:")
+    );
     assert_eq!(
         app.editor
             .document(source)
@@ -283,7 +317,10 @@ fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
         winc_backend::fs::read_to_string(&path).unwrap(),
         "def invoice_total(items):\n    return sum(items)\n"
     );
-    app.close_documents(&[assistant]);
+    press(&mut app, AssistantAction::Close);
+    assert_eq!(app.editor.active().unwrap().id, source);
+    assert!(app.assistant_layout().is_none());
+    app.stop_integration("commands");
     delete_for_test(&dir).unwrap();
 }
 

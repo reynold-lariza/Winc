@@ -198,6 +198,9 @@ impl App {
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let pixels = matches!(delta, MouseScrollDelta::PixelDelta(_));
         let covered = self.covered_by_overlay(x, y);
+        if !covered && self.scroll_assistant(x, y, delta) {
+            return;
+        }
         let tip = if covered { None } else { self.lsp_tip_at(x, y) };
         let scrollable = tip.is_some_and(|i| self.hits.lsp_tips[i].max_scroll() > 0.0);
         if fresh {

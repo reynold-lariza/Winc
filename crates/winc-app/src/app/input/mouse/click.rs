@@ -254,7 +254,13 @@ impl App {
         if let Some(pane) = self.pane_to_press(x, y) {
             self.press_pane(pane, button);
         }
-        if button == MouseButton::Left && self.press_assistant(x, y) {
+        if button == MouseButton::Left
+            && !control_click
+            && !self.settings.open
+            && !self.overlays.has_dialog()
+            && !self.overlays.picker.open
+            && self.press_assistant(x, y)
+        {
             return;
         }
         // 点在终端不在用的一栏上：先改用那一栏；按在分栏的分隔线上是调整大小，不换。
