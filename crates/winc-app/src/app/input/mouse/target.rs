@@ -287,6 +287,13 @@ impl App {
             _ => {}
         }
 
+        if !self.settings.open
+            && !self.overlays.has_dialog()
+            && !self.overlays.picker.open
+            && let Some(action) = self.assistant_control_at(x, y)
+        {
+            return Hover::Assistant(action);
+        }
         match self.target_at(x, y) {
             Target::WindowControl(control) => Hover::WindowControl(control),
             Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),

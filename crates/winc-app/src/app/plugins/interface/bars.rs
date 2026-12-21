@@ -405,6 +405,11 @@ impl App {
         (self.plugin_button_command(bar, index)).is_some_and(|id| self.button_command_running(id))
     }
 
+    pub(crate) fn plugin_button_active(&self, bar: ButtonLocation, index: usize) -> bool {
+        self.plugin_button_command(bar, index)
+            .is_some_and(|id| self.assistant_toggle_active(id))
+    }
+
     /// 是否有显示着的插件按钮显示为可停止，需要逐帧转动按钮上的圆弧。
     pub(crate) fn plugin_buttons_spinning(&self) -> bool {
         [

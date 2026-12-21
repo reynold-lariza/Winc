@@ -33,6 +33,7 @@ pub enum Hover {
     Preview(winc_editor::PreviewMode),
     /// 栏上的内置按钮或插件按钮。
     BarButton(BarButtonId),
+    Assistant(plugins::integration::AssistantAction),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -204,6 +205,7 @@ impl Hover {
                 | Hover::GifToggle
                 | Hover::Problem(_)
                 | Hover::BarButton(_)
+                | Hover::Assistant(_)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::Debug(

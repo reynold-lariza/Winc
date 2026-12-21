@@ -13,9 +13,11 @@ use super::background::BackgroundCommand;
 use crate::app::terminal::run::{RunEntry, background_process};
 use crate::app::{App, Focus, NoticeKind, UserEvent};
 
+mod choices;
 mod composer;
 mod dock;
 mod proposal;
+pub(crate) use choices::AssistantMenu;
 pub(crate) use composer::{AssistantAction, AssistantLayout};
 use proposal::Proposal;
 
@@ -56,6 +58,13 @@ fn text(value: impl Into<String>) -> Json {
 }
 
 impl App {
+    pub(in crate::app::plugins) fn assistant_toggle_active(&self, command: &str) -> bool {
+        self.assistant_area().w > 0.0
+            && command
+                .strip_suffix(".toggle")
+                .is_some_and(|id| self.plugin_runtime.integrations.dock.as_deref() == Some(id))
+    }
+
     pub(in crate::app) fn reconcile_integrations(&mut self) {
         let enabled: Vec<_> = self
             .plugin_commands()
@@ -114,6 +123,20 @@ impl App {
                 .iter()
                 .any(|(key, value)| key == "PLUGIN_ACTION" && value == "attach");
         let root = self.editor.root().map(std::path::Path::to_path_buf);
+        let toggle = assistant
+            && entry
+                .config
+                .env
+                .iter()
+                .any(|(key, value)| key == "PLUGIN_ACTION" && value == "toggle");
+        if toggle
+            && self
+                .active_assistant()
+                .is_some_and(|(id, session)| id == plugin_id && session.root == root)
+        {
+            self.assistant_action(AssistantAction::Close);
+            return true;
+        }
         let context = self.integration_context();
         let fields = Json::object(
             entry

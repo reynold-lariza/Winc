@@ -196,6 +196,10 @@ impl App {
         let configured = tool.and_then(|(task, id)| self.user_command(task, id));
         let configured = configured.as_deref();
         Some(match command {
+            MenuCommand::AssistantChoice(index) => match target {
+                Some(MenuTarget::Assistant(menu)) => menu.rows.get(index)?.selected,
+                _ => return None,
+            },
             MenuCommand::PickSearchHistory(index) => {
                 let current = match target {
                     Some(MenuTarget::SearchHistory(true)) => self.panels.global.query.text(),

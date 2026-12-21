@@ -739,6 +739,11 @@ impl App {
                 MenuCommand::LatexRunRc => self.ask_skipped_latex_rc(),
                 _ => {}
             },
+            MenuTarget::Assistant(menu) => {
+                if let MenuCommand::AssistantChoice(index) = command {
+                    self.choose_assistant_option(menu, index);
+                }
+            }
             MenuTarget::InstallPlugin
             | MenuTarget::Plugin(_)
             | MenuTarget::CommunityPlugin(_)

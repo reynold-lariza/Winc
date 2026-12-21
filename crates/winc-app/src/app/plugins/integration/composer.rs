@@ -1,11 +1,13 @@
 //! Native composer and controls for a coding session.
 
 use cpui_render::Rect;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use winc_config::Json;
 
 use winc_editor::{Document, DocumentId, Reading};
 
+use super::choices::{AssistantChoice, parse_choices};
 use super::{App, NoticeKind, text};
 use crate::app::hits::MarkdownLinkHit;
 use crate::app::preview::markdown::MarkdownPreview;
@@ -19,6 +21,9 @@ pub(super) struct Composer {
     pub(super) copy: Option<Arc<str>>,
     model: String,
     effort: String,
+    pub(super) choices: BTreeMap<String, Vec<AssistantChoice>>,
+    permission: String,
+    empty: bool,
     commands: Vec<(String, String)>,
     command_at: usize,
     dismissed_menu: Option<String>,
@@ -41,6 +46,9 @@ impl Composer {
             copy: None,
             model: "Model".into(),
             effort: "Reasoning".into(),
+            choices: BTreeMap::new(),
+            permission: String::new(),
+            empty: false,
             commands: Vec::new(),
             command_at: 0,
             dismissed_menu: None,
@@ -117,6 +125,21 @@ impl Composer {
                 .chars()
                 .take(24)
                 .collect();
+            self.choices = state
+                .get("choices")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flat_map(|groups| groups.iter().take(5))
+                .map(|(name, rows)| (name.to_owned(), parse_choices(rows)))
+                .collect();
+            self.permission = state
+                .get("permission")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(24)
+                .collect();
+            self.empty = state.get("empty").and_then(Json::as_bool).unwrap_or(false);
             self.status = state
                 .get("status")
                 .and_then(Json::as_str)
@@ -133,12 +156,13 @@ impl Composer {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AssistantAction {
     Close,
     Model,
     Effort,
     Options,
+    Permissions,
     New,
     History,
     Account,
@@ -201,7 +225,7 @@ impl App {
         if area.w < 200.0 || area.h < 160.0 {
             return None;
         }
-        let header = Rect::new(area.x, area.y, area.w, 38.0);
+        let header = Rect::new(area.x, area.y, area.w, 42.0);
         if chat.reviewing {
             let footer = Rect::new(area.x, area.bottom() - 48.0, area.w, 48.0);
             return Some(AssistantLayout {
@@ -234,9 +258,21 @@ impl App {
                 ],
             });
         }
-        let footer = Rect::new(area.x, area.bottom() - 139.0, area.w, 139.0);
-        let input = Rect::new(footer.x + 18.0, footer.y + 32.0, footer.w - 36.0, 40.0);
+        let narrow = area.w < 365.0;
+        let height = if narrow { 152.0 } else { 126.0 };
+        let footer = Rect::new(area.x, area.bottom() - height, area.w, height);
+        let input = Rect::new(footer.x + 22.0, footer.y + 37.0, footer.w - 44.0, 43.0);
         let transcript = Rect::new(area.x, header.bottom(), area.w, footer.y - header.bottom());
+        let y = footer.bottom() - 37.0;
+        let choice_y = if narrow { y - 25.0 } else { y };
+        let model_x = footer.x + if narrow { 17.0 } else { 73.0 };
+        let model_width = if narrow {
+            (area.w - 157.0).min(190.0)
+        } else {
+            (area.w - 253.0).min(178.0)
+        };
+        let effort_x = model_x + model_width + 3.0;
+        let options_x = effort_x + 94.0;
         let mut controls = vec![
             (
                 AssistantAction::Close,
@@ -245,61 +281,62 @@ impl App {
             ),
             (
                 AssistantAction::Options,
-                Rect::new(footer.x + 92.0, footer.bottom() - 36.0, 55.0, 26.0),
+                Rect::new(options_x, choice_y, 25.0, 24.0),
                 "Options",
             ),
             (
                 AssistantAction::Model,
-                Rect::new(
-                    footer.x + 12.0,
-                    footer.bottom() - 63.0,
-                    (footer.w - 108.0).min(200.0),
-                    23.0,
-                ),
+                Rect::new(model_x, choice_y, model_width, 24.0),
                 "Model",
             ),
             (
                 AssistantAction::Effort,
-                Rect::new(footer.right() - 89.0, footer.bottom() - 63.0, 77.0, 23.0),
+                Rect::new(effort_x, choice_y, 91.0, 24.0),
                 "Reasoning",
             ),
             (
                 AssistantAction::New,
-                Rect::new(header.right() - 70.0, header.y + 6.0, 38.0, 25.0),
+                Rect::new(header.right() - 70.0, header.y + 9.0, 38.0, 24.0),
                 "New",
             ),
             (
                 AssistantAction::History,
-                Rect::new(header.right() - 132.0, header.y + 6.0, 58.0, 25.0),
+                Rect::new(header.right() - 128.0, header.y + 9.0, 54.0, 24.0),
                 "History",
             ),
             (
                 AssistantAction::Account,
-                Rect::new(header.right() - 201.0, header.y + 6.0, 65.0, 25.0),
+                Rect::new(header.right() - 192.0, header.y + 9.0, 60.0, 24.0),
                 "Account",
             ),
             (
                 AssistantAction::Mode,
-                Rect::new(footer.x + 12.0, footer.bottom() - 35.0, 76.0, 26.0),
+                Rect::new(footer.x + 17.0, y, 50.0, 24.0),
                 if chat.edit { "Edit" } else { "Ask" },
             ),
             (
                 AssistantAction::Send,
-                Rect::new(footer.right() - 70.0, footer.bottom() - 34.0, 58.0, 28.0),
+                Rect::new(footer.right() - 47.0, y, 29.0, 24.0),
                 if chat.busy { "Stop" } else { "Send" },
             ),
         ];
         if session.proposal.is_some() {
             controls.push((
                 AssistantAction::Review,
-                Rect::new(footer.x + 12.0, footer.y + 6.0, 104.0, 22.0),
+                Rect::new(footer.x + 12.0, footer.y + 5.0, 104.0, 23.0),
                 "Review edits",
             ));
         } else if chat.attachment.is_some() {
             controls.push((
                 AssistantAction::Remove,
-                Rect::new(footer.right() - 78.0, footer.y + 6.0, 66.0, 22.0),
+                Rect::new(footer.right() - 78.0, footer.y + 5.0, 66.0, 23.0),
                 "Remove",
+            ));
+        } else if !chat.permission.is_empty() {
+            controls.push((
+                AssistantAction::Permissions,
+                Rect::new(footer.right() - 118.0, footer.y + 5.0, 106.0, 22.0),
+                "Approvals",
             ));
         }
         let menu = if self.focus == Focus::IntegrationComposer {
@@ -355,8 +392,43 @@ impl App {
         Some((&chat.model, &chat.effort))
     }
 
+    pub(crate) fn assistant_presence(&self) -> Option<(bool, &str)> {
+        let chat = self.active_assistant()?.1.assistant.as_ref()?;
+        Some((chat.empty && !chat.reviewing, &chat.permission))
+    }
+
     pub(crate) fn assistant_field(&mut self) -> Option<&mut TextField> {
         Some(&mut self.assistant_mut()?.field)
+    }
+
+    pub(in crate::app) fn assistant_control_at(&self, x: f32, y: f32) -> Option<AssistantAction> {
+        if !self.assistant_area().contains(x, y) {
+            return None;
+        }
+        self.assistant_layout()?
+            .controls
+            .into_iter()
+            .find_map(|(action, rect, _)| rect.contains(x, y).then_some(action))
+    }
+
+    pub(crate) fn assistant_control_tip(&self, action: AssistantAction) -> Option<(Rect, String)> {
+        let (_, rect, label) = self
+            .assistant_layout()?
+            .controls
+            .into_iter()
+            .find(|(control, _, _)| *control == action)?;
+        let title = match action {
+            AssistantAction::Close => "Hide ChatGPT",
+            AssistantAction::Options => "Session options",
+            AssistantAction::Permissions => "Change approvals",
+            AssistantAction::Model => "Choose model",
+            AssistantAction::Effort => "Choose reasoning effort",
+            AssistantAction::Mode => "Switch between Ask and Edit",
+            AssistantAction::New => "New conversation",
+            AssistantAction::Send if label == "Send" => "Send message · Enter",
+            _ => label,
+        };
+        Some((rect, title.to_owned()))
     }
 
     pub(crate) fn assistant_scroll_target(&mut self) -> Option<bool> {
@@ -424,9 +496,20 @@ impl App {
                 self.set_focus(Focus::Editor);
                 self.relayout();
             }
-            AssistantAction::Model => self.send_integration_action(&plugin, "models"),
-            AssistantAction::Effort => self.send_integration_action(&plugin, "efforts"),
-            AssistantAction::Options => self.send_integration_action(&plugin, "options"),
+            AssistantAction::Model
+            | AssistantAction::Effort
+            | AssistantAction::Options
+            | AssistantAction::Permissions => {
+                let kind = match action {
+                    AssistantAction::Model => "models",
+                    AssistantAction::Effort => "efforts",
+                    AssistantAction::Permissions => "approvals",
+                    _ => "options",
+                };
+                if !self.show_assistant_choices(kind, action) {
+                    self.send_integration_action(&plugin, kind);
+                }
+            }
             AssistantAction::New => self.send_integration_action(&plugin, "new"),
             AssistantAction::History => self.send_integration_action(&plugin, "history"),
             AssistantAction::Account => self.send_integration_action(&plugin, "account"),
@@ -535,6 +618,34 @@ impl App {
         if prompt == "/close" {
             chat.field.set_text("");
             self.assistant_action(AssistantAction::Close);
+            return;
+        }
+        let choice = match prompt.as_str() {
+            "/model" => Some(("models", AssistantAction::Model)),
+            "/reasoning" => Some(("efforts", AssistantAction::Effort)),
+            "/config" => Some(("options", AssistantAction::Options)),
+            "/tier" => Some(("tiers", AssistantAction::Options)),
+            "/summary" => Some(("summaries", AssistantAction::Options)),
+            "/permissions" => Some(("approvals", AssistantAction::Permissions)),
+            _ => None,
+        };
+        if let Some((kind, control)) = choice
+            && !chat.choices.is_empty()
+        {
+            chat.field.set_text("");
+            if !self.show_assistant_choices(kind, control) {
+                self.send_integration_action(plugin, kind);
+            }
+            return;
+        }
+        if matches!(
+            prompt.as_str(),
+            "/permissions full-access" | "/permissions yolo"
+        ) && chat.choices.contains_key("approvals")
+            && !chat.busy
+        {
+            chat.field.set_text("");
+            self.confirm_assistant_full_access(plugin);
             return;
         }
         let Some(chat) = self.assistant_mut() else {

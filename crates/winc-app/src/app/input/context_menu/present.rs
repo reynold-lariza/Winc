@@ -222,6 +222,7 @@ impl App {
             return;
         }
         let entries = match &target {
+            MenuTarget::Assistant(menu) => menu.entries.clone(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
@@ -1374,7 +1375,13 @@ impl App {
             _ => None,
         };
         // 日期菜单和其余日志筛选面板一样在窗口内绘制。
-        let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
+        let assistant_anchor = matches!(target, MenuTarget::Assistant(_))
+            .then(|| self.assistant_menu_anchor())
+            .flatten();
+        let in_window = matches!(
+            target,
+            MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate | MenuTarget::Assistant(_)
+        );
         self.overlays.context_menu = Some(ContextMenu {
             log_root,
             target,
@@ -1395,6 +1402,10 @@ impl App {
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;
+                if let Some(anchor) = assistant_anchor {
+                    popup.line = Some((anchor.y - 4.0, anchor.bottom() + 4.0));
+                    popup.min_width = 224.0;
+                }
                 menu.popup = Some(popup);
             }
             self.update_cursor_icon();

@@ -168,6 +168,10 @@ fn draw(
     let id = BarButtonId::Plugin(bar, content.index);
     let hovered = app.pointer.hover == Hover::BarButton(id);
     let pressed = hovered && app.bar_button_pressed(id);
+    let active = app.plugin_button_active(bar, content.index);
+    if active {
+        frame.rect_clipped(rect, 4.0, p.accent.alpha(0.14), clip);
+    }
     draw_button(frame, p, rect, clip, hovered, pressed);
     let clip = rect.intersect(clip);
     // 命令正在后台运行时显示转动的圆弧，悬停时显示停止图标，点击即停止。
@@ -178,7 +182,13 @@ fn draw(
             icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), p.text, clip);
         }
     } else if let Some(icon) = content.builtin {
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if active {
+            p.accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
         icons::stroke(frame, icon, center(rect), color, clip);
     } else if let Some(pixels) = &content.pixels {
         let pixels = &pixels[usize::from(hovered)];

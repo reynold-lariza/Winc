@@ -97,6 +97,7 @@ fn native_integration_reuses_its_tab_and_stops_when_disabled() {
 #[test]
 fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
     use crate::app::plugins::integration::AssistantAction;
+    use winc_config::plugin::ButtonLocation;
     let dir = search_folder("assistant-workflow");
     let path = dir.join("invoice.py");
     winc_backend::fs::write(&path, "def invoice_total(items):\n    return sum(items)\n").unwrap();
@@ -117,6 +118,26 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
                     ("follow", Json::Bool(true)),
                     ("model", Json::String("Fixture model".into())),
                     ("effort", Json::String("High".into())),
+                    ("permission", Json::String("Ask approval".into())),
+                    (
+                        "choices",
+                        Json::parse(r#"{
+                            "efforts": [
+                                {"title":"Model default","action":"efforts:auto","selected":false},
+                                {"title":"High","action":"efforts:high","selected":true,
+                                 "detail":"Greater reasoning depth for complex problems"},
+                                {"title":"Low","action":"efforts:low",
+                                 "detail":"Faster responses with lighter reasoning"}
+                            ],
+                            "approvals": [
+                                {"title":"Ask for approval","action":"approvals:on-request","selected":true},
+                                {"title":"Sandboxed · no prompts","action":"approvals:never",
+                                 "detail":"Run inside the sandbox and deny escalation requests."},
+                                {"title":"Full access (YOLO)","action":"approvals:full-access",
+                                 "detail":"Edit commands run outside the sandbox without asking."}
+                            ]
+                        }"#).unwrap(),
+                    ),
                     (
                         "commands",
                         Json::Array(vec![Json::object([
@@ -141,6 +162,10 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
         "Ready",
     );
     let status = view("## Session status\n\nReasoning effort: high", "Ready");
+    let low = view(
+        "**You**\n\nWhat does this function return?\n\n**Assistant**\n\nIt adds the item amounts and returns their total. An empty list returns zero.",
+        "Reasoning updated",
+    ).replace(r#""effort":"High""#, r#""effort":"Low""#);
     let changes = view(
         "**Assistant**\n\nI prepared a type annotation for the return value. Review the change before applying it.",
         "Changes ready",
@@ -169,6 +194,7 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
     let script = format!(
         "while IFS= read -r message; do case \"$message\" in \
          *'\"action\":\"slash\"'*'\"PLUGIN_PROMPT\":\"/status\"'*) printf '%s\\n' '{status}';; \
+         *'\"action\":\"efforts:low\"'*) printf '%s\\n' '{low}';; \
          *'What does this function return?'*'def invoice_total'*) printf '%s\\n' '{answer}';; \
          *'Add an integer return type'*) printf '%s\\n' '{proposal}' '{changes}';; \
          *'\"action\":\"applied\"'*) printf '%s\\n' '{changes}';; \
@@ -202,14 +228,27 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
         }
         Json::object(command)
     };
-    enable(
+    enable_with(
         &mut app,
         &dir,
-        &Json::Array(vec![command("open", false), command("attach", true)]).compact(),
+        &format!(
+            r#"{{"commands":{},"buttons":[{{"command":"toggle","where":"statusBar","icon":"winc:generate","title":"ChatGPT · Show or hide"}}]}}"#,
+            Json::Array(vec![
+                command("open", false),
+                command("attach", true),
+                command("toggle", false)
+            ])
+            .compact()
+        ),
     );
     let source = app.editor.active().unwrap().id;
     let source_pane = app.editor.panes.focused;
-    assert!(app.run_plugin_command(0));
+    let press_status = |app: &mut App| {
+        paint(app);
+        let (rect, _) = app.plugin_button_rects(ButtonLocation::StatusBar)[0];
+        click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    };
+    press_status(&mut app);
     let wait = |app: &mut App, expected: &str| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
@@ -237,6 +276,7 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
         paint(app);
     };
     wait(&mut app, "What are you working on?");
+    assert!(app.plugin_button_active(ButtonLocation::StatusBar, 0));
     assert_eq!(app.editor.panes.focused, source_pane);
     assert_eq!(app.editor.panes.tree.panes(), original_panes);
     assert_eq!(app.editor.pane_tabs(source_pane).0, vec![source]);
@@ -280,6 +320,42 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
     wait(&mut app, "An empty list returns zero.");
     paint_transcript(&mut app);
     shoot_if_asked(&mut app, "dock-answer");
+    press(&mut app, AssistantAction::Effort);
+    assert!(app.popup().is_some());
+    assert!(
+        app.assistant_reading()
+            .unwrap()
+            .contains("An empty list returns zero.")
+    );
+    shoot_if_asked(&mut app, "dock-reasoning-menu");
+    for _ in 0..3 {
+        assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowDown)));
+    }
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::Enter)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.assistant_options().unwrap().1 != "Low" {
+        assert!(std::time::Instant::now() < deadline);
+        app.poll_integration("commands");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        app.assistant_reading()
+            .unwrap()
+            .contains("An empty list returns zero.")
+    );
+    assert!(app.popup().is_none());
+    press(&mut app, AssistantAction::Permissions);
+    shoot_if_asked(&mut app, "dock-approvals-menu");
+    app.run_menu_command(crate::app::MenuCommand::AssistantChoice(2));
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("full access")
+    );
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
     press(&mut app, AssistantAction::Mode);
     app.assistant_field()
         .unwrap()
@@ -317,9 +393,10 @@ fn assistant_dock_never_becomes_an_editor_tab_and_reviews_edits() {
         winc_backend::fs::read_to_string(&path).unwrap(),
         "def invoice_total(items):\n    return sum(items)\n"
     );
-    press(&mut app, AssistantAction::Close);
+    press_status(&mut app);
     assert_eq!(app.editor.active().unwrap().id, source);
     assert!(app.assistant_layout().is_none());
+    assert!(!app.plugin_button_active(ButtonLocation::StatusBar, 0));
     app.stop_integration("commands");
     delete_for_test(&dir).unwrap();
 }

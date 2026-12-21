@@ -206,6 +206,7 @@ fn tree_tip(app: &App) -> Option<(Rect, String)> {
 /// 鼠标不在这些按钮上时为 `None`。
 fn button_tip(app: &App) -> Option<(Rect, String)> {
     Some(match app.pointer.hover {
+        Hover::Assistant(action) => app.assistant_control_tip(action)?,
         Hover::Search(winc_layout::SearchButton::Dock) => (
             app.layout.search_parts().dock,
             workspace::search_dialog::dock_name(app).to_owned(),
