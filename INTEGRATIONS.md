@@ -1,39 +1,32 @@
-# Fork integration support
+# Winc integrations
 
-The `dev` branch of this fork implements the native host for `reynold.gitea` and `reynold.chatgpt`.
-Their source, installation instructions, current status, protocol and roadmap live in
-[reynold-lariza/winc-plugins](https://github.com/reynold-lariza/winc-plugins).
+The `dev` branch implements the native ChatGPT pane for the
+[ChatGPT Coding Assistant](https://github.com/reynold-lariza/winc-plugins/tree/main/plugins/chatgpt).
+[Gitea Workspace](https://github.com/reynold-lariza/winc-plugins/tree/main/plugins/gitea) uses
+the standard v1 plugin API and works in stock Winc 0.3.978 as well as this fork.
 
-Build with `cargo build --release -p winc` using the repository's Rust toolchain. Install the
-plugins through Settings → Plugins → Add Plugin using the plugin repository's Git URL, a local
-folder, or a ZIP made with `winc plugin pack`. Python 3.10+ is required by these two companions.
-ChatGPT also requires the official Codex CLI; the tested protocol version is `0.179.0`.
+On macOS, run `cargo xtask app` to package the editor. In Winc, use **Settings → Plugins → Add Plugin**
+with `https://github.com/reynold-lariza/winc-plugins.git`, a plugin folder, or an installable ZIP.
+Both plugins need Python 3.10 or later. The assistant uses the official Codex CLI and was tested
+against app-server version `0.179.0`.
 
-This host extends the v1 manifest with `output: integration`. Numeric version `0.3.978` alone does
-not establish compatibility: upstream builds without this code reject the new target. Existing
-v1 command targets retain their behavior. The fork's schema includes the new target.
+Open a local project and click **ChatGPT** in the Winc toolbar. The conversation pane opens beside the
+source. Use the composer to ask about code or request changes with **Edit**. Add a selection from the
+editor's context menu, then send it with your draft. **Review** opens a diff. After you confirm
+**Apply**, Winc makes undoable changes to unsaved buffers.
 
-`winc-plugin-host` owns bounded JSONL process sessions. `app/plugins/integration` owns native
-Markdown tabs, confirmed control links and reviewed editor proposals. Service-specific API and
-authentication code stays in the plugin repository. Companions use private inherited stdio;
-there is no unauthenticated localhost editor API or embedded web renderer.
+Winc's `output: integration` target starts a bounded JSONL session through `winc-plugin-host`.
+A command can select the native assistant view with `INTEGRATION_VIEW=assistant`. The app owns
+the composer, conversation controls, native confirmations and edit application. Service-specific
+code lives in the plugin repository. The transport uses inherited stdio and stops when its tab,
+workspace, plugin or settings change.
 
-The host limits messages and queues, sanitizes inherited environments, masks configured secrets
-in views and stops sessions when their tab/workspace/plugin/settings change. Unix sessions use a
-separate process group; teardown allows EOF/termination cleanup before a final kill. Windows uses
-process-tree termination. These controls do not sandbox a trusted plugin's direct program.
+Each edit proposal is confined to the current local workspace and checked as a group before any
+buffer changes. Winc rejects symlink destinations, stale bases, external conflicts, read-only documents
+and destinations open in another window. Save uses Winc's usual editor workflow. Deletion and rename
+proposals, inline completions and remote assistant sessions are outside the current scope.
 
-Editor proposals are confined to the current local workspace and checked as a group before any
-buffer edits. Symlinks, stale bases, external conflicts, read-only documents and destinations open
-in another window are rejected. Application uses normal undoable changes and leaves files unsaved.
-There is no direct disk write, deletion/rename support, shared cross-document undo unit or remote
-integration execution in this preview.
-
-Validation includes the native build, workspace tests, clippy with warnings denied, the project's
-layer/file-size checks, live-helper tab tests and edit-proposal/process-lifecycle regression tests.
-The existing test-only SSH connection helper was moved into its test module to keep `remote.rs`
-within the pre-existing file-size limit; production SSH behavior is unchanged.
-
-The plugins are initial previews. Real personal-token onboarding, completed OAuth/device login,
-live model requests and Linux/Windows interactive acceptance remain to be completed. See the
-[implementation ledger](https://github.com/reynold-lariza/winc-plugins/blob/main/docs/IMPLEMENTATION.md).
+Run `cargo xtask test --all` and `cargo clippy --workspace --all-targets --locked -- -D warnings`
+for native validation. The assistant interaction test opens the pane, attaches a selection, sends
+a prompt through a fixture helper, reviews a diff and applies a change to an unsaved buffer.
+The plugin repository documents authentication and its own checks.

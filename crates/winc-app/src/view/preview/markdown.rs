@@ -267,6 +267,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.scroll_to_pending_target();
     app.scroll_to_pending_anchor();
     app.hold_book_place();
+    if let Some(end) = app.assistant_scroll_target() {
+        let position = if end {
+            app.preview.markdown.max_scroll()
+        } else {
+            0.0
+        };
+        app.preview.markdown.scroll_to(position);
+    }
     // 拖动的状态在取出 `layout` 之前推进：列表项的形状按当前排版计算。
     let dragging = drag_view::prepare(app);
     drag_view::draw_hover_highlight(app, frame, area);

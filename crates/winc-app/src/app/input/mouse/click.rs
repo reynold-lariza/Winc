@@ -254,6 +254,9 @@ impl App {
         if let Some(pane) = self.pane_to_press(x, y) {
             self.press_pane(pane, button);
         }
+        if button == MouseButton::Left && self.press_assistant(x, y) {
+            return;
+        }
         // 点在终端不在用的一栏上：先改用那一栏；按在分栏的分隔线上是调整大小，不换。
         self.focus_terminal_group_at(x, y);
         // 点在终端标签里不在前台的终端上：同样先换到前台。

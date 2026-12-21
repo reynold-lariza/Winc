@@ -620,6 +620,9 @@ impl App {
     /// 回到文件树和终端。日志已不显示时，日志的输入框把焦点交还编辑区。每个事件处理完之后
     /// 也核对一次，兜住后台任务的完成。焦点离开编辑区时，插件命令输出的卡片随之收起。
     pub(in crate::app) fn settle_focus(&mut self) {
+        if self.focus == Focus::IntegrationComposer && self.assistant_field().is_none() {
+            self.focus = Focus::Editor;
+        }
         if self.panels.name_input.is_some() && !self.name_input_holds_focus() {
             self.finish_name_input();
         }

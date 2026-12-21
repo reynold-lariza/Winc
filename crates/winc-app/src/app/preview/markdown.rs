@@ -667,6 +667,14 @@ pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
 }
 
 impl App {
+    #[cfg(test)]
+    pub(in crate::app) fn markdown_current(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            self.preview.markdown.doc == Some(doc.id)
+                && self.preview.markdown.checked == Some(doc.revision)
+        })
+    }
+
     /// 设置中的解析选项：软换行的显示方式（`markdown.strictLineBreaks`）和 front matter 的排法
     /// （`markdown.frontVertical`）。与上次解析所用的不同时作废解析结果，下一次绘制前按新的选项
     /// 重新解析。

@@ -26,6 +26,7 @@ use winc_layout::{drawn_scroll, drawn_scroll_line, scrollbar_thumb};
 use winc_theme::*;
 
 mod alert;
+mod assistant;
 mod bar_buttons;
 mod card;
 mod controls;

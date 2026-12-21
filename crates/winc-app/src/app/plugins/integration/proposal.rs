@@ -57,9 +57,13 @@ impl Proposal {
         Some(Self { root, files })
     }
 
-    pub(super) fn markdown(&self, plugin: &str) -> String {
-        let mut out = "# Review proposed edits\n\nWorkspace:\n".to_owned();
-        fenced(&mut out, &self.root.to_string_lossy());
+    pub(super) fn markdown(&self, link_plugin: Option<&str>) -> String {
+        let mut out = String::from("## Review changes\n\n");
+        if let Some(plugin) = link_plugin {
+            out.push_str(&format!(
+                "[Back to chat](winc-integration:{plugin}/host-back) · [Apply to editor](winc-integration:{plugin}/host-apply) · [Discard](winc-integration:{plugin}/discard)\n\n"
+            ));
+        }
         for file in &self.files {
             let name: String = file
                 .path
@@ -73,14 +77,32 @@ impl Proposal {
                         .chain(std::iter::once(character))
                 })
                 .collect();
-            out.push_str(&format!("## {name}\n\n### Before\n"));
-            fenced(&mut out, file.base.as_deref().unwrap_or("(new file)"));
-            out.push_str("\n### After\n");
-            fenced(&mut out, &file.text);
+            out.push_str(&format!("### {name}\n"));
+            let base = file.base.as_deref().unwrap_or("");
+            let old = winc_core::diff::lines(base);
+            let new = winc_core::diff::lines(&file.text);
+            let mut changes = String::new();
+            for hunk in winc_core::diff::line_hunks(base, &file.text) {
+                changes.push_str(&format!(
+                    "@@ -{},{} +{},{} @@\n",
+                    hunk.old.start + 1,
+                    hunk.old.len(),
+                    hunk.new.start + 1,
+                    hunk.new.len()
+                ));
+                for (prefix, lines) in [("-", &old[hunk.old]), ("+", &new[hunk.new])] {
+                    for line in lines {
+                        changes.push_str(prefix);
+                        changes.push_str(line.trim_end_matches(['\r', '\n']));
+                        changes.push('\n');
+                    }
+                }
+            }
+            if changes.is_empty() && file.base.is_none() {
+                changes.push_str("+ (empty file)\n");
+            }
+            fenced(&mut out, &changes);
         }
-        out.push_str(&format!(
-            "\n[Apply reviewed edits](winc-integration:{plugin}/host-apply)\n"
-        ));
         out
     }
 }
@@ -92,7 +114,7 @@ fn fenced(output: &mut String, text: &str) {
         .max()
         .unwrap_or(0);
     let fence = "`".repeat((longest + 1).max(3));
-    output.push_str(&format!("\n{fence}\n{text}\n{fence}\n"));
+    output.push_str(&format!("\n{fence}diff\n{text}\n{fence}\n"));
 }
 
 fn destination(root: &Path, relative: &Path) -> Result<PathBuf, String> {
@@ -134,6 +156,7 @@ impl App {
                 .integration_opened_elsewhere(path, self.link.key)
         }) {
             Ok(jobs) => {
+                let _ = self.open_integration_link(&format!("winc-integration:{plugin}/host-back"));
                 for (index, content) in jobs {
                     let document = &mut self.editor.documents[index];
                     let end = document.text().end_pos();

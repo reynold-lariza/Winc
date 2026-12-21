@@ -10,9 +10,11 @@ use winc_plugin_host::{Event, Session};
 
 use super::background::BackgroundCommand;
 use crate::app::terminal::run::{RunEntry, background_process};
-use crate::app::{App, NoticeKind, UserEvent};
+use crate::app::{App, Focus, NoticeKind, UserEvent};
 
+mod composer;
 mod proposal;
+pub(crate) use composer::{AssistantAction, AssistantLayout};
 use proposal::Proposal;
 
 static PROPOSAL_REVISION: AtomicU64 = AtomicU64::new(1);
@@ -31,6 +33,7 @@ struct Integration {
     proposal: Option<Proposal>,
     proposal_revision: u64,
     settings: Option<BTreeMap<String, Json>>,
+    assistant: Option<composer::Composer>,
 }
 
 fn text(value: impl Into<String>) -> Json {
@@ -83,6 +86,17 @@ impl App {
             return false;
         }
         let plugin_id = plugin.plugin_id.clone();
+        let assistant = entry
+            .config
+            .env
+            .iter()
+            .any(|(key, value)| key == "INTEGRATION_VIEW" && value == "assistant");
+        let attach = assistant
+            && entry
+                .config
+                .env
+                .iter()
+                .any(|(key, value)| key == "PLUGIN_ACTION" && value == "attach");
         let root = self.editor.root().map(std::path::Path::to_path_buf);
         let context = self.integration_context();
         let fields = Json::object(
@@ -95,9 +109,32 @@ impl App {
         let message = Json::object([
             ("method", text("integration/action")),
             ("protocol", Json::Number(1.0)),
-            ("fields", fields),
-            ("context", context),
-            ("text", text(String::from_utf8_lossy(&command.input))),
+            (
+                "fields",
+                if attach {
+                    Json::object(entry.config.env.iter().map(|(key, value)| {
+                        (
+                            key,
+                            text(if key == "PLUGIN_ACTION" {
+                                "open"
+                            } else {
+                                value
+                            }),
+                        )
+                    }))
+                } else {
+                    fields
+                },
+            ),
+            ("context", context.clone()),
+            (
+                "text",
+                if attach {
+                    text("")
+                } else {
+                    text(String::from_utf8_lossy(&command.input))
+                },
+            ),
         ]);
         let usable = self
             .plugin_runtime
@@ -129,9 +166,26 @@ impl App {
                     return false;
                 }
             };
-            let title = plugin_id.clone();
-            let index = self.editor.show_reading(&title, Reading::Loading);
-            let document = self.editor.documents[index].id;
+            let title: &str = if assistant {
+                &plugin.source
+            } else {
+                &plugin_id
+            };
+            let mut document = None;
+            let mut open = |app: &mut Self| {
+                let index = app.editor.show_reading(title, Reading::Loading);
+                document = Some(app.editor.documents[index].id);
+            };
+            if assistant {
+                let had_split = self.editor.panes.is_split();
+                self.in_side_pane(open);
+                if !had_split && let Some(share) = self.editor.panes.tree.share_mut(0) {
+                    *share = 0.58;
+                }
+            } else {
+                open(self);
+            }
+            let document = document.unwrap();
             self.plugin_runtime.integrations.sessions.insert(
                 plugin_id.clone(),
                 Integration {
@@ -143,6 +197,7 @@ impl App {
                     proposal: None,
                     proposal_revision: 0,
                     settings: self.config.plugins_settings.get(&plugin_id).cloned(),
+                    assistant: assistant.then(composer::Composer::new),
                 },
             );
         }
@@ -171,9 +226,17 @@ impl App {
             );
             return false;
         }
-        if let Some(index) = self.editor.index_of(session.document) {
-            self.activate_tab(index);
+        let document = session.document;
+        if attach
+            && let Some(chat) = &mut session.assistant
+            && !command.input.is_empty()
+        {
+            chat.attach(
+                &context,
+                String::from_utf8_lossy(&command.input).into_owned(),
+            );
         }
+        self.show_integration_document(document, assistant);
         self.relayout();
         self.request_redraw();
         true
@@ -184,6 +247,10 @@ impl App {
             .editor
             .active()
             .filter(|document| document.reading.is_none());
+        self.integration_context_for(source)
+    }
+
+    fn integration_context_for(&self, source: Option<&winc_editor::Document>) -> Json {
         let file = source
             .and_then(|document| document.path.as_deref())
             .map_or(Json::Null, |path| text(path.to_string_lossy()));
@@ -225,12 +292,31 @@ impl App {
             return;
         }
         let mut changed = false;
+        let active = self
+            .editor
+            .active()
+            .is_some_and(|doc| doc.id == session.document);
+        let near_end =
+            !active || self.preview.markdown.max_scroll() - self.preview.markdown.scroll() < 72.0;
         while let Some(event) = session.process.poll() {
             match event {
                 Event::Message(message) => {
                     let kind = message.get("type").and_then(Json::as_str);
                     match kind {
                         Some("view") => {
+                            if let Some(chat) = &mut session.assistant {
+                                chat.update(&message);
+                                if chat.scroll.is_none()
+                                    && near_end
+                                    && message
+                                        .get("assistant")
+                                        .and_then(|state| state.get("follow"))
+                                        .and_then(Json::as_bool)
+                                        == Some(true)
+                                {
+                                    chat.scroll = Some(true);
+                                }
+                            }
                             if let Some(markdown) = message.get("markdown").and_then(Json::as_str) {
                                 session.markdown = markdown.to_owned();
                                 changed = true;
@@ -252,6 +338,9 @@ impl App {
                             changed = true;
                         }
                         Some("clear-proposal") => {
+                            if let Some(chat) = &mut session.assistant {
+                                chat.reviewing = false;
+                            }
                             session.proposal_revision =
                                 PROPOSAL_REVISION.fetch_add(1, Ordering::Relaxed);
                             session.proposal = None;
@@ -261,6 +350,10 @@ impl App {
                     }
                 }
                 Event::Closed(reason) => {
+                    if let Some(chat) = &mut session.assistant {
+                        chat.busy = false;
+                        chat.status = "Disconnected".into();
+                    }
                     if !session.markdown.ends_with("\n\nIntegration stopped.\n") {
                         session.markdown.push_str(&format!("\n\n{reason}.\n"));
                         changed = true;
@@ -271,11 +364,19 @@ impl App {
         if changed {
             super::secrets::mask(&mut session.markdown, &session.mask, false);
             let mut markdown = session.markdown.clone();
-            if session.proposal.is_some() {
-                markdown.push_str(&format!("\n\n---\n\n[Review pending edits](winc-integration:{plugin}/host-review) · [Apply reviewed edits](winc-integration:{plugin}/host-apply)\n"));
+            if session.proposal.is_some() && session.assistant.is_none() {
+                markdown.push_str(&format!(
+                    "\n\n---\n\n[Review pending edits](winc-integration:{plugin}/host-review)\n"
+                ));
             }
-            self.editor
-                .update_reading(session.document, Reading::Ready(markdown.into()));
+            if session
+                .assistant
+                .as_ref()
+                .is_none_or(|chat| !chat.reviewing)
+            {
+                self.editor
+                    .update_reading(session.document, Reading::Ready(markdown.into()));
+            }
             self.relayout();
             self.request_redraw();
         }
@@ -300,15 +401,44 @@ impl App {
         }
         if action == "host-review" {
             if let Some(proposal) = &session.proposal {
-                let markdown = proposal.markdown(plugin);
+                let markdown = proposal.markdown(session.assistant.is_none().then_some(plugin));
                 self.editor
                     .update_reading(session.document, Reading::Ready(markdown.into()));
+                if let Some(chat) = self
+                    .plugin_runtime
+                    .integrations
+                    .sessions
+                    .get_mut(plugin)
+                    .and_then(|session| session.assistant.as_mut())
+                {
+                    chat.reviewing = true;
+                    chat.scroll = Some(false);
+                }
+                self.set_focus(Focus::Editor);
+                self.relayout();
+                self.request_redraw();
+            }
+            return true;
+        }
+        if action == "host-back" {
+            if let Some(session) = self.plugin_runtime.integrations.sessions.get_mut(plugin) {
+                if let Some(chat) = &mut session.assistant {
+                    chat.reviewing = false;
+                    chat.scroll = Some(true);
+                }
+                self.editor.update_reading(
+                    session.document,
+                    Reading::Ready(session.markdown.clone().into()),
+                );
                 self.relayout();
                 self.request_redraw();
             }
             return true;
         }
         if action == "host-apply" {
+            if session.proposal.is_none() {
+                return true;
+            }
             let revision = session.proposal_revision;
             let plugin = plugin.to_owned();
             self.show_confirm("Apply proposed editor changes", "Apply the reviewed changes only if every destination still matches its captured base? Files remain unsaved for your review.", "Apply", move |accepted| {

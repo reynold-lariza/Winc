@@ -637,6 +637,8 @@ pub enum Focus {
     Dialog,
     /// 插件运行时输入对话框。
     PluginInput,
+    /// Prompt composer in an assistant pane.
+    IntegrationComposer,
     /// 文件标签页上的内联重命名输入框。
     TabRename,
     /// 调试面板或问题面板最大化时占位，避免按键与输入法写入被遮挡的编辑区。

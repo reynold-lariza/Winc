@@ -195,8 +195,13 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
                 );
             }
             winc_editor::Reading::Ready(_) => {
-                let area = app.layout.editor;
-                super::preview::markdown::draw(app, frame, area);
+                if let Some(layout) = app.assistant_layout() {
+                    super::preview::markdown::draw(app, frame, layout.transcript);
+                    super::assistant::draw(app, frame, &layout);
+                } else {
+                    let area = app.layout.editor;
+                    super::preview::markdown::draw(app, frame, area);
+                }
             }
         }
         return None;

@@ -93,6 +93,200 @@ fn native_integration_reuses_its_tab_and_stops_when_disabled() {
     delete_for_test(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn assistant_pane_composes_and_reviews_edits_next_to_the_source() {
+    use crate::app::plugins::integration::AssistantAction;
+    let dir = search_folder("assistant-workflow");
+    let path = dir.join("invoice.py");
+    winc_backend::fs::write(&path, "def invoice_total(items):\n    return sum(items)\n").unwrap();
+    let mut app = app_with(&path, false);
+    let root = app.editor.root().unwrap().to_string_lossy();
+    let view = |markdown: &str, status: &str| {
+        Json::object([
+            ("type", Json::String("view".into())),
+            ("markdown", Json::String(markdown.into())),
+            (
+                "assistant",
+                Json::object([
+                    ("signedIn", Json::Bool(true)),
+                    ("busy", Json::Bool(false)),
+                    ("status", Json::String(status.into())),
+                    ("follow", Json::Bool(true)),
+                ]),
+            ),
+        ])
+        .compact()
+    };
+    let open = view(
+        "## What are you working on?\n\nAsk a question below, or add a selection from your editor.",
+        "Ready",
+    );
+    let answer = view(
+        "**You**\n\nWhat does this function return?\n\n**Assistant**\n\nIt adds the item amounts and returns their total. An empty list returns zero.",
+        "Ready",
+    );
+    let changes = view(
+        "**Assistant**\n\nI prepared a type annotation for the return value. Review the change before applying it.",
+        "Changes ready",
+    );
+    let proposal = Json::object([
+        ("type", Json::String("proposal".into())),
+        ("root", Json::String(root.into_owned())),
+        (
+            "files",
+            Json::Array(vec![Json::object([
+                ("path", Json::String("invoice.py".into())),
+                (
+                    "base",
+                    Json::String("def invoice_total(items):\n    return sum(items)\n".into()),
+                ),
+                (
+                    "text",
+                    Json::String(
+                        "def invoice_total(items) -> int:\n    return sum(items)\n".into(),
+                    ),
+                ),
+            ])]),
+        ),
+    ])
+    .compact();
+    let script = format!(
+        "while IFS= read -r message; do case \"$message\" in \
+         *'What does this function return?'*'def invoice_total'*) printf '%s\\n' '{answer}';; \
+         *'Add an integer return type'*) printf '%s\\n' '{proposal}' '{changes}';; \
+         *'\"action\":\"applied\"'*) printf '%s\\n' '{changes}';; \
+         *) printf '%s\\n' '{open}';; esac; done"
+    );
+    let command = |id: &str, attachment| {
+        let mut command = vec![
+            ("id", Json::String(id.into())),
+            ("title", Json::String("ChatGPT".into())),
+            ("command", Json::String("/bin/sh".into())),
+            (
+                "args",
+                Json::Array(vec![
+                    Json::String("-c".into()),
+                    Json::String(script.clone()),
+                ]),
+            ),
+            ("shell", Json::Bool(false)),
+            ("in", Json::String("background".into())),
+            ("output", Json::String("integration".into())),
+            (
+                "env",
+                Json::object([
+                    ("INTEGRATION_VIEW", Json::String("assistant".into())),
+                    ("PLUGIN_ACTION", Json::String(id.into())),
+                ]),
+            ),
+        ];
+        if attachment {
+            command.push(("stdin", Json::String("selection".into())));
+        }
+        Json::object(command)
+    };
+    enable(
+        &mut app,
+        &dir,
+        &Json::Array(vec![command("open", false), command("attach", true)]).compact(),
+    );
+    let source = app.editor.active().unwrap().id;
+    let source_pane = app.editor.panes.focused;
+    assert!(app.run_plugin_command(0));
+    let wait = |app: &mut App, expected: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            app.poll_integration("commands");
+            if matches!(&app.editor.active().unwrap().reading, Some(winc_editor::Reading::Ready(text)) if text.contains(expected))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "No response containing {expected:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let paint_transcript = |app: &mut App| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app.markdown_current() {
+            app.advance_previews();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        paint(app);
+    };
+    wait(&mut app, "What are you working on?");
+    let assistant = app.editor.active().unwrap().id;
+    assert_ne!(app.editor.panes.focused, source_pane);
+    assert_eq!(app.editor.pane_tabs(source_pane).1, Some(source));
+    paint_transcript(&mut app);
+    shoot_if_asked(&mut app, "assistant-ready");
+    app.focus_pane(source_pane);
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, 24);
+    assert!(app.run_plugin_command(1));
+    wait(&mut app, "What are you working on?");
+    assert_eq!(app.editor.active().unwrap().id, assistant);
+    assert_eq!(app.assistant_text().unwrap().1, Some("invoice.py"));
+    app.assistant_field()
+        .unwrap()
+        .set_text("What does this function return?");
+    paint(&mut app);
+    let press = |app: &mut App, action: AssistantAction| {
+        let layout = app.assistant_layout().unwrap();
+        let (_, rect, _) = layout
+            .controls
+            .iter()
+            .find(|(control, _, _)| *control == action)
+            .unwrap();
+        click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    };
+    press(&mut app, AssistantAction::Send);
+    wait(&mut app, "An empty list returns zero.");
+    paint_transcript(&mut app);
+    shoot_if_asked(&mut app, "assistant-answer");
+    press(&mut app, AssistantAction::Mode);
+    app.assistant_field()
+        .unwrap()
+        .set_text("Add an integer return type");
+    press(&mut app, AssistantAction::Send);
+    wait(&mut app, "I prepared a type annotation");
+    press(&mut app, AssistantAction::Review);
+    paint_transcript(&mut app);
+    shoot_if_asked(&mut app, "assistant-review");
+    assert!(matches!(
+        &app.editor.active().unwrap().reading,
+        Some(winc_editor::Reading::Ready(text)) if text.contains("+def invoice_total(items) -> int:")
+    ));
+    assert_eq!(
+        app.editor
+            .document(source)
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "def invoice_total(items):\n    return sum(items)\n",
+    );
+    press(&mut app, AssistantAction::Apply);
+    assert!(app.overlays.alert.is_some());
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false
+    ));
+    let edited = app.editor.document(source).unwrap();
+    assert!(edited.is_dirty());
+    assert!(edited.text().rope().unwrap().to_string().contains("-> int"));
+    assert_eq!(
+        winc_backend::fs::read_to_string(&path).unwrap(),
+        "def invoice_total(items):\n    return sum(items)\n"
+    );
+    app.close_documents(&[assistant]);
+    delete_for_test(&dir).unwrap();
+}
+
 #[test]
 fn replace_selection_is_one_undo_step_and_drops_output_when_the_document_changes() {
     let dir = search_folder("plugin-replace-selection");
